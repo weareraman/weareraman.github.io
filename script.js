@@ -1,356 +1,183 @@
-// ===== NAVIGATION FUNCTIONALITY =====
-document.addEventListener('DOMContentLoaded', function() {
-    const hamburger = document.querySelector('.hamburger');
-    const navMenu = document.querySelector('.nav-menu');
-    const navLinks = document.querySelectorAll('.nav-link');
-    
-    // Mobile menu toggle
-    hamburger.addEventListener('click', function() {
-        navMenu.classList.toggle('active');
-        hamburger.classList.toggle('active');
+(() => {
+  'use strict';
+
+  /* Menu (small screens) */
+  const button = document.querySelector('.menu-button');
+  const nav = document.querySelector('.site-nav');
+
+  const setMenu = (open) => {
+    nav.classList.toggle('is-open', open);
+    button.setAttribute('aria-expanded', String(open));
+    button.textContent = open ? 'Close' : 'Menu';
+  };
+
+  button.addEventListener('click', () => setMenu(!nav.classList.contains('is-open')));
+  nav.addEventListener('click', (event) => {
+    if (event.target.closest('a')) setMenu(false);
+  });
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest('.site-header')) setMenu(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && nav.classList.contains('is-open')) {
+      setMenu(false);
+      button.focus();
+    }
+  });
+
+  /* Mark the section being read in the navigation */
+  const links = [...nav.querySelectorAll('a')];
+  const sections = links.map((link) => document.querySelector(link.hash));
+  let queued = false;
+
+  const markCurrent = () => {
+    queued = false;
+    const line = window.innerHeight * 0.35;
+    const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+    let current = 0;
+    sections.forEach((section, i) => {
+      if (section.getBoundingClientRect().top <= line) current = i;
     });
-    
-    // Close mobile menu when clicking on a link
-    navLinks.forEach(link => {
-        link.addEventListener('click', function() {
-            navMenu.classList.remove('active');
-            hamburger.classList.remove('active');
-        });
+    if (atEnd) {
+      // The last sections can be too short to reach the line: trust the link just followed.
+      const followed = links.findIndex((link) => link.hash === window.location.hash);
+      current = followed >= current ? followed : sections.length - 1;
+    }
+    links.forEach((link, i) => {
+      if (i === current) link.setAttribute('aria-current', 'true');
+      else link.removeAttribute('aria-current');
     });
-    
-    // Smooth scrolling for navigation links
-    navLinks.forEach(link => {
-        link.addEventListener('click', function(e) {
-            e.preventDefault();
-            const targetId = this.getAttribute('href');
-            const targetSection = document.querySelector(targetId);
-            
-            if (targetSection) {
-                const offsetTop = targetSection.offsetTop - 70;
-                window.scrollTo({
-                    top: offsetTop,
-                    behavior: 'smooth'
-                });
-            }
-        });
+  };
+  const queueMark = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(markCurrent);
+  };
+  window.addEventListener('scroll', queueMark, { passive: true });
+  window.addEventListener('resize', queueMark);
+  window.addEventListener('hashchange', queueMark);
+  queueMark();
+
+  /* On phones, fold the longer secondary lists under their headings.
+     Wider screens show everything. */
+  const phone = window.matchMedia('(max-width: 46rem)');
+  const folds = [...document.querySelectorAll('[data-fold]')].map((heading, i) => {
+    const panel = heading.nextElementSibling;
+    const toggle = document.createElement('button');
+    const title = heading.textContent;
+    panel.id = panel.id || `fold-${i + 1}`;
+    toggle.type = 'button';
+    toggle.className = 'fold';
+    toggle.textContent = title;
+    toggle.setAttribute('aria-controls', panel.id);
+
+    const open = (isOpen) => {
+      toggle.setAttribute('aria-expanded', String(isOpen));
+      heading.classList.toggle('is-folded', !isOpen);
+      // "until-found" keeps folded text reachable by the browser's page search.
+      if (isOpen) panel.removeAttribute('hidden');
+      else panel.setAttribute('hidden', 'until-found');
+    };
+    toggle.addEventListener('click', () => open(toggle.getAttribute('aria-expanded') !== 'true'));
+    panel.addEventListener('beforematch', () => open(true));
+
+    return {
+      heading,
+      panel,
+      open,
+      apply(isPhone) {
+        heading.replaceChildren(isPhone ? toggle : title);
+        open(!isPhone);
+      },
+    };
+  });
+  const applyFolds = () => folds.forEach((fold) => fold.apply(phone.matches));
+  phone.addEventListener('change', applyFolds);
+  applyFolds();
+
+  // A link to something folded opens it first.
+  const reveal = (hash) => {
+    const target = hash.length > 1 && document.getElementById(hash.slice(1));
+    if (!target) return;
+    folds.forEach((fold) => {
+      if (fold.heading === target || fold.panel.contains(target)) fold.open(true);
     });
-    
-    // Active navigation link highlighting
-    function updateActiveNavLink() {
-        const scrollPosition = window.scrollY + 100;
-        const sections = document.querySelectorAll('section');
-        
-        sections.forEach(section => {
-            const sectionTop = section.offsetTop;
-            const sectionHeight = section.offsetHeight;
-            const sectionId = section.getAttribute('id');
-            
-            if (scrollPosition >= sectionTop && scrollPosition < sectionTop + sectionHeight) {
-                navLinks.forEach(link => {
-                    link.classList.remove('active');
-                    if (link.getAttribute('href') === `#${sectionId}`) {
-                        link.classList.add('active');
-                    }
-                });
-            }
-        });
+  };
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('a[href^="#"]');
+    if (link) reveal(link.hash);
+  });
+  reveal(window.location.hash);
+
+  // Folding moves everything below it, so put a visitor who followed a direct link back on target.
+  const landing = window.location.hash.length > 1
+    && document.getElementById(window.location.hash.slice(1));
+  if (landing) {
+    const land = () => landing.scrollIntoView({ behavior: 'instant' });
+    land();
+    window.addEventListener('load', land, { once: true });
+  }
+
+  /* Resources: list whatever is in the /documents folder.
+     To add a document, upload the file there. Its file name becomes its title.
+     On Vercel the list is written at each deploy by scripts/list-documents.js.
+     Anywhere else it comes from the GitHub repository. */
+  const FOLDER = 'documents';
+  const SOURCES = [
+    `${FOLDER}/index.json`,
+    `https://api.github.com/repos/weareraman/weareraman.github.io/contents/${FOLDER}`,
+  ];
+  const holder = document.getElementById('documents');
+
+  const titleFrom = (name) => {
+    const base = name.replace(/\.[^.]+$/, '').replace(/_+/g, ' ');
+    return (/\s/.test(base) ? base : base.replace(/-+/g, ' ')).trim();
+  };
+  const sizeOf = (bytes) => (bytes < 1048576
+    ? `${Math.max(1, Math.round(bytes / 1024))} KB`
+    : `${(bytes / 1048576).toFixed(1)} MB`);
+
+  const showDocuments = (files) => {
+    const documents = files
+      .filter((file) => file.type === 'file' && !file.name.startsWith('.') && file.name !== 'index.json')
+      .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+
+    if (!documents.length) {
+      const note = document.createElement('p');
+      note.textContent = 'Documents will be listed here as they are added.';
+      holder.replaceChildren(note);
+      return;
     }
-    
-    // Update active link on scroll
-    window.addEventListener('scroll', updateActiveNavLink);
-    
-    // Navbar background change on scroll
-    function updateNavbarBackground() {
-        const navbar = document.querySelector('.navbar');
-        const isDarkTheme = document.body.classList.contains('dark-theme');
-        
-        if (window.scrollY > 50) {
-            if (isDarkTheme) {
-                navbar.style.backgroundColor = 'rgba(15, 23, 42, 0.98)';
-                navbar.style.boxShadow = '0 4px 6px -1px rgba(0, 0, 0, 0.3), 0 2px 4px -1px rgba(0, 0, 0, 0.2)';
-            } else {
-                navbar.style.backgroundColor = 'rgba(255, 255, 255, 0.98)';
-                navbar.style.boxShadow = '0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06)';
-            }
-        } else {
-            if (isDarkTheme) {
-                navbar.style.backgroundColor = 'rgba(15, 23, 42, 0.95)';
-                navbar.style.boxShadow = 'none';
-            } else {
-                navbar.style.backgroundColor = 'rgba(255, 255, 255, 0.95)';
-                navbar.style.boxShadow = 'none';
-            }
-        }
-    }
-    
-    window.addEventListener('scroll', updateNavbarBackground);
-    
-    // ===== SCROLL ANIMATIONS =====
-    function animateOnScroll() {
-        const elements = document.querySelectorAll('.timeline-item, .skill-item, .contact-item');
-        
-        elements.forEach(element => {
-            const elementTop = element.getBoundingClientRect().top;
-            const elementVisible = 150;
-            
-            if (elementTop < window.innerHeight - elementVisible) {
-                element.style.opacity = '1';
-                element.style.transform = 'translateY(0)';
-            }
-        });
-    }
-    
-    // Initialize scroll animations
-    function initScrollAnimations() {
-        const elements = document.querySelectorAll('.timeline-item, .skill-item, .contact-item');
-        
-        elements.forEach(element => {
-            element.style.opacity = '0';
-            element.style.transform = 'translateY(30px)';
-            element.style.transition = 'opacity 0.6s ease-out, transform 0.6s ease-out';
-        });
-    }
-    
-    initScrollAnimations();
-    window.addEventListener('scroll', animateOnScroll);
-    animateOnScroll(); // Run once on load
-    
-    // ===== TYPING EFFECT FOR HERO SUBTITLE =====
-    function typeWriter() {
-        const subtitle = document.querySelector('.hero-subtitle');
-        const text = 'Independent Expert Consultant';
-        const speed = 100;
-        let i = 0;
-        
-        subtitle.textContent = '';
-        
-        function type() {
-            if (i < text.length) {
-                subtitle.textContent += text.charAt(i);
-                i++;
-                setTimeout(type, speed);
-            }
-        }
-        
-        // Start typing effect after a short delay
-        setTimeout(type, 1000);
-    }
-    
-    // Initialize typing effect
-    typeWriter();
-    
-    // ===== PARALLAX EFFECT FOR HERO SECTION =====
-    function parallaxEffect() {
-        const hero = document.querySelector('.hero');
-        const scrolled = window.pageYOffset;
-        const rate = scrolled * -0.5;
-        
-        if (hero) {
-            hero.style.transform = `translateY(${rate}px)`;
-        }
-    }
-    
-    window.addEventListener('scroll', parallaxEffect);
-    
-    // ===== THEME TOGGLE ===== 
-    function initializeThemeToggle() {
-        console.log('Initializing theme toggle button...');
-        const themeToggle = document.querySelector('.theme-toggle');
-        
-        if (!themeToggle) {
-            console.error('Theme toggle button not found!');
-            return;
-        }
-        
-        themeToggle.addEventListener('click', function() {
-            document.body.classList.toggle('dark-theme');
-            const icon = this.querySelector('i');
-            
-            if (document.body.classList.contains('dark-theme')) {
-                icon.className = 'fas fa-sun';
-                this.setAttribute('title', 'Switch to light theme');
-                localStorage.setItem('theme', 'dark');
-                
-                // Add a subtle animation
-                this.style.transform = 'rotate(180deg) scale(1.1)';
-                setTimeout(() => {
-                    this.style.transform = '';
-                }, 300);
-            } else {
-                icon.className = 'fas fa-moon';
-                this.setAttribute('title', 'Switch to dark theme');
-                localStorage.setItem('theme', 'light');
-                
-                // Add a subtle animation
-                this.style.transform = 'rotate(-180deg) scale(1.1)';
-                setTimeout(() => {
-                    this.style.transform = '';
-                }, 300);
-            }
-            
-            // Update navbar background after theme change
-            updateNavbarBackground();
-        });
-        
-        // Check for saved theme preference or default to light mode
-        const savedTheme = localStorage.getItem('theme');
-        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-        
-        if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {
-            document.body.classList.add('dark-theme');
-            themeToggle.querySelector('i').className = 'fas fa-sun';
-            themeToggle.setAttribute('title', 'Switch to light theme');
-        }
-        
-        // Update navbar background after initial theme is set
-        setTimeout(() => {
-            updateNavbarBackground();
-        }, 100);
-        
-        // Listen for system theme changes
-        window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-            if (!localStorage.getItem('theme')) {
-                if (e.matches) {
-                    document.body.classList.add('dark-theme');
-                    themeToggle.querySelector('i').className = 'fas fa-sun';
-                    themeToggle.setAttribute('title', 'Switch to light theme');
-                } else {
-                    document.body.classList.remove('dark-theme');
-                    themeToggle.querySelector('i').className = 'fas fa-moon';
-                    themeToggle.setAttribute('title', 'Switch to dark theme');
-                }
-                // Update navbar background after system theme change
-                updateNavbarBackground();
-            }
-        });
-        
-        console.log('Theme toggle button initialized successfully');
-    }
-    
-    // Initialize theme toggle
-    console.log('About to initialize theme toggle...');
-    initializeThemeToggle();
-    
-    // ===== RESUME PDF HANDLING =====
-    function handleResumeViewer() {
-        const resumeIframe = document.querySelector('.pdf-viewer iframe');
-        const downloadBtn = document.querySelector('.resume-header .btn');
-        
-        // Handle iframe load error
-        if (resumeIframe) {
-            resumeIframe.addEventListener('error', function() {
-                const pdfViewer = document.querySelector('.pdf-viewer');
-                pdfViewer.innerHTML = `
-                    <div style="padding: 2rem; text-align: center; color: var(--text-light);">
-                        <i class="fas fa-file-pdf" style="font-size: 3rem; margin-bottom: 1rem; color: var(--primary-color);"></i>
-                        <p>PDF preview is not available in this browser.</p>
-                        <p>Please use the download button above to view the resume.</p>
-                    </div>
-                `;
-            });
-        }
-        
-        // Add loading state to download button
-        if (downloadBtn) {
-            downloadBtn.addEventListener('click', function() {
-                const originalText = this.innerHTML;
-                this.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Downloading...';
-                this.style.pointerEvents = 'none';
-                
-                setTimeout(() => {
-                    this.innerHTML = originalText;
-                    this.style.pointerEvents = 'auto';
-                }, 2000);
-            });
-        }
-    }
-    
-    handleResumeViewer();
-    
-    // ===== PERFORMANCE OPTIMIZATIONS =====
-    
-    // Debounce scroll events
-    function debounce(func, wait) {
-        let timeout;
-        return function executedFunction(...args) {
-            const later = () => {
-                clearTimeout(timeout);
-                func(...args);
-            };
-            clearTimeout(timeout);
-            timeout = setTimeout(later, wait);
-        };
-    }
-    
-    // Apply debouncing to scroll events
-    const debouncedScrollHandler = debounce(() => {
-        updateActiveNavLink();
-        updateNavbarBackground();
-        animateOnScroll();
-        parallaxEffect();
-    }, 10);
-    
-    // Replace direct scroll listeners with debounced version
-    window.removeEventListener('scroll', updateActiveNavLink);
-    window.removeEventListener('scroll', updateNavbarBackground);
-    window.removeEventListener('scroll', animateOnScroll);
-    window.removeEventListener('scroll', parallaxEffect);
-    
-    window.addEventListener('scroll', debouncedScrollHandler);
-    
-    // ===== PDF VIEWER ENHANCEMENT =====
-    function initializePDFViewer() {
-        const pdfIframe = document.querySelector('.pdf-viewer iframe');
-        if (pdfIframe) {
-            // Handle different browsers and their PDF viewing capabilities
-            pdfIframe.onload = function() {
-                // Try to set zoom to fit width after load
-                try {
-                    const iframeDoc = pdfIframe.contentDocument || pdfIframe.contentWindow.document;
-                    if (iframeDoc) {
-                        // Add some styling to improve PDF display
-                        const style = iframeDoc.createElement('style');
-                        style.textContent = 'body { margin: 0; padding: 0; }';
-                        iframeDoc.head.appendChild(style);
-                    }
-                } catch (e) {
-                    // Cross-origin restrictions prevent access, which is expected
-                    console.log('PDF viewer loaded successfully');
-                }
-            };
-            
-            // Handle responsive resizing
-            window.addEventListener('resize', function() {
-                // Trigger iframe reflow
-                const currentSrc = pdfIframe.src;
-                setTimeout(function() {
-                    pdfIframe.src = currentSrc;
-                }, 100);
-            });
-        }
-    }
-    
-    // Initialize PDF viewer
-    initializePDFViewer();
-    
-    // ===== ACCESSIBILITY ENHANCEMENTS =====
-    
-    // Keyboard navigation for mobile menu
-    hamburger.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            this.click();
-        }
+
+    const list = document.createElement('ul');
+    list.className = 'link-list';
+    documents.forEach((file) => {
+      const item = document.createElement('li');
+      const link = document.createElement('a');
+      const detail = document.createElement('p');
+      const type = file.name.includes('.') ? file.name.split('.').pop().toUpperCase() : 'File';
+      link.href = `${FOLDER}/${encodeURIComponent(file.name)}`;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = titleFrom(file.name);
+      detail.textContent = `${type}, ${sizeOf(file.size)}`;
+      item.append(link, detail);
+      list.append(item);
     });
-    
-    // Focus management for mobile menu
-    document.addEventListener('keydown', function(e) {
-        if (e.key === 'Escape' && navMenu.classList.contains('active')) {
-            navMenu.classList.remove('active');
-            hamburger.classList.remove('active');
-            hamburger.focus();
-        }
-    });
-    
-    console.log('Professional portfolio website initialized successfully!');
-});
+    holder.replaceChildren(list);
+  };
+
+  const load = async (url) => {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`${url} returned ${response.status}`);
+    const files = await response.json();
+    if (!Array.isArray(files)) throw new Error(`${url} is not a list`);
+    return files;
+  };
+
+  // If both sources fail, the link to the folder already in the page stays in place.
+  load(SOURCES[0])
+    .catch(() => load(SOURCES[1]))
+    .then(showDocuments)
+    .catch((error) => console.warn('Could not load the document list:', error.message));
+})();
