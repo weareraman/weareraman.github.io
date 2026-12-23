@@ -484,6 +484,7 @@ a:hover { text-decoration-thickness: 2px; }
 }
 
 @media (max-width: 46rem) {
+  .ledger__year:empty { display: none; }
   body { font-size: 1.0625rem; }
   .lead { font-size: 1.25rem; }
   .role, .positions, .themes, .programs > li { grid-template-columns: minmax(0, 1fr); }
